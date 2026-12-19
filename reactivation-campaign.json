@@ -1,0 +1,375 @@
+{
+  "name": "Reactivation Campaign",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "**Reactivation Campaign:** run on demand → code picks past patients with no visit in 6+ months who haven't been contacted (max 20 per run) → AI writes a short personal email → send → mark Sent.",
+        "height": 140,
+        "width": 620
+      },
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -280,
+        -200
+      ],
+      "id": "afb1bc8d-01c3-46d8-8904-8ea25898a09b"
+    },
+    {
+      "parameters": {},
+      "name": "Start campaign",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -280,
+        0
+      ],
+      "id": "8078bc4e-d5aa-494b-8468-368138c4e8e0"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "PASTE_YOUR_SHEET_URL",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Old Patients",
+          "cachedResultUrl": "PASTE_YOUR_SHEET_URL"
+        },
+        "options": {}
+      },
+      "name": "Get old patients",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -60,
+        0
+      ],
+      "id": "048306ee-1ff3-4c7e-8038-03bf63976187"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pick old patients to win back. The rules live here, not in the AI.\nconst MONTHS_SINCE_VISIT = 6; // only patients whose last visit was at least this long ago\nconst BATCH_SIZE = 20;        // max emails per run, to protect the sender's reputation\nconst MONTH_MS = 30 * 24 * 60 * 60 * 1000;\nconst now = Date.now();\nconst picked = [];\nfor (const item of $input.all()) {\n  const r = item.json;\n  const email = String(r.email || '').trim();\n  const visit = Date.parse(r.last_visit);\n  if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email)) continue;   // no usable email\n  if (String(r.status || '').trim() !== '') continue;          // already contacted, replied or unsubscribed\n  if (Number.isNaN(visit) || now - visit < MONTHS_SINCE_VISIT * MONTH_MS) continue; // recent visit, or no date\n  picked.push({ json: { ...r, email, months_since: Math.floor((now - visit) / MONTH_MS) } });\n  if (picked.length >= BATCH_SIZE) break;\n}\nreturn picked;"
+      },
+      "name": "Pick patients",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        160,
+        0
+      ],
+      "id": "fbe0f6b0-b4c7-4782-8318-a0c3b85af9ba"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You write a short win-back email from Bright Smile Dental, a dental clinic in Lekki, Lagos, to a past patient.\nPatient: {{ $json.first_name }}. Last visit: about {{ $json.months_since }} months ago, for {{ $json.last_service }}.\nSay we noticed it's been a while since their {{ $json.last_service }}, that we'd love to see them again, and invite them to book or simply reply to this email.\nStrict rules: under 70 words, warm and human, plain text, no emojis. NEVER give health or home-care advice, prices, discounts, offers, durations or promises; the template adds the only offer line. No greeting, sign-off or link, because the template adds them.\nReturn only JSON: {\"subject\": \"under 8 words\", \"body\": \"the email body\"}"
+      },
+      "name": "Write win-back email",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        380,
+        0
+      ],
+      "id": "b15e5d50-cdbd-459f-84e7-f9e1e625cd27"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini"
+        },
+        "options": {
+          "responseFormat": "json_object",
+          "temperature": 0.5
+        }
+      },
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        380,
+        220
+      ],
+      "id": "36c83417-6b78-4f33-8ba7-e2c0cf107e04"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Read the AI's email; fall back to a safe default if it can't be read.\nconst p = $('Pick patients').item.json;\nlet ai = {};\ntry { ai = JSON.parse(String($json.text || '').replace(/```json|```/g, '').trim()); } catch (e) { ai = {}; }\nconst service = String(p.last_service || 'last visit').toLowerCase();\nreturn {\n  json: {\n    ...p,\n    subject: ai.subject || `We'd love to see you again, ${p.first_name}`,\n    body: ai.body || `It's been a while since your ${service} with us, and we'd love to see you again. Book a visit below, or just reply to this email.`,\n  },\n};"
+      },
+      "name": "Build email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        0
+      ],
+      "id": "0ad7c965-d339-4a09-8964-d19199567452"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.email }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "=Hi {{ $json.first_name }},\n\n{{ $json.body }}\n\nWe have appointment slots open this month for returning patients.\nBook a visit: YOUR_BOOKING_LINK\n\nBright Smile Dental\n\nNot interested? Reply STOP and we won't email you again.",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Send win-back email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        960,
+        0
+      ],
+      "id": "7d49687a-0f84-4998-8b72-48f2c7dd00bc"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "PASTE_YOUR_SHEET_URL",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Old Patients",
+          "cachedResultUrl": "PASTE_YOUR_SHEET_URL"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "row_number": "={{ $('Build email').item.json.row_number }}",
+            "status": "Sent",
+            "sent_at": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [
+            "row_number"
+          ],
+          "schema": [
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": false
+            },
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "first_name",
+              "displayName": "first_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "last_visit",
+              "displayName": "last_visit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "last_service",
+              "displayName": "last_service",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "sent_at",
+              "displayName": "sent_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "replied_at",
+              "displayName": "replied_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "reply_type",
+              "displayName": "reply_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "reply_summary",
+              "displayName": "reply_summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "Mark sent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1180,
+        0
+      ],
+      "id": "0e5be343-d7e9-4c95-82ab-598074750a09"
+    }
+  ],
+  "connections": {
+    "Start campaign": {
+      "main": [
+        [
+          {
+            "node": "Get old patients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get old patients": {
+      "main": [
+        [
+          {
+            "node": "Pick patients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick patients": {
+      "main": [
+        [
+          {
+            "node": "Write win-back email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write win-back email": {
+      "main": [
+        [
+          {
+            "node": "Build email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build email": {
+      "main": [
+        [
+          {
+            "node": "Send win-back email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send win-back email": {
+      "main": [
+        [
+          {
+            "node": "Mark sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Write win-back email",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Lagos"
+  },
+  "tags": []
+}

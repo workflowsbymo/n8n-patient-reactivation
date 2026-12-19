@@ -1,0 +1,9 @@
+name,first_name,email,last_visit,last_service,status,sent_at,replied_at,reply_type,reply_summary
+Chioma Nwankwo,Chioma,chioma@example.com,2026-04-10,Check-up and cleaning,,,,,
+Femi Adeyemi,Femi,femi@example.com,2025-10-05,Teeth whitening,,,,,
+Augustina Ade,Augustina,augustina@example.com,2026-05-12,Check-up and cleaning,,,,,
+Kunle Bakare,Kunle,kunle@example.com,2026-10-15,Check-up and cleaning,,,,,
+Yemi Ojo,Yemi,yemi@example.com,2025-01-01,Braces or aligners,Unsubscribed,,,,
+Sade Lawal,Sade,sade@example.com,2025-01-01,Check-up and cleaning,Sent,,,,
+Musa Ibrahim,Musa,,2025-01-01,Check-up and cleaning,,,,,
+Ifeoma Obi,Ifeoma,ifeoma@example.com,,Teeth whitening,,,,,

@@ -1,0 +1,444 @@
+{
+  "name": "Reactivation Replies",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "**Reactivation Replies:** when a past patient replies → AI sorts the reply (book / question / not interested) → sheet updated → team alerted only for book or question. STOP is caught by a rule and unsubscribes them.",
+        "height": 140,
+        "width": 620
+      },
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -280,
+        -200
+      ],
+      "id": "1716d4ff-61ca-4e7a-8ebf-e98ec58a5f10"
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {},
+        "options": {}
+      },
+      "name": "New email",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -280,
+        0
+      ],
+      "id": "c3653d70-1ae6-46cf-87fa-1305bccc5d62"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Find who sent this email. Ignore our own emails; spot STOP requests.\nconst OWN_EMAIL = 'YOUR_GMAIL_ADDRESS'.toLowerCase();\nconst raw = JSON.stringify($json.from ?? $json.From ?? '');\nconst match = raw.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i);\nconst sender = match ? match[0].toLowerCase() : '';\nif (!sender || sender === OWN_EMAIL) return null;\nconst text = String($json.text ?? $json.snippet ?? '').slice(0, 300);\nreturn { json: { sender, unsubscribe: /\\bstop\\b/i.test(text), snippet: String($json.snippet ?? text).slice(0, 200) } };"
+      },
+      "name": "Who replied",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -60,
+        0
+      ],
+      "id": "932685c3-6cf3-4ddb-8427-014abe75614e"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "PASTE_YOUR_SHEET_URL",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Old Patients",
+          "cachedResultUrl": "PASTE_YOUR_SHEET_URL"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "email",
+              "lookupValue": "={{ $json.sender }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Find patient",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        160,
+        0
+      ],
+      "id": "44c76763-3570-48a4-8c8f-a39bce51d613"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=A past patient replied to a \"we'd love to see you again\" email from a dental clinic. Their reply (it may include the quoted original email; ignore that part):\n{{ $('Who replied').item.json.snippet }}\nClassify it as exactly one of: \"Wants to book\", \"Question\", \"Not interested\", \"Other\".\nReturn only JSON: {\"type\": \"...\", \"summary\": \"one short sentence on what they said\"}"
+      },
+      "name": "Read reply",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        380,
+        0
+      ],
+      "id": "9ede18b2-8105-42bd-8748-4ebff52c966a"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini"
+        },
+        "options": {
+          "responseFormat": "json_object",
+          "temperature": 0
+        }
+      },
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        380,
+        220
+      ],
+      "id": "63951248-063c-4f96-85bc-043909792b0b"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Turn the AI's reading into a status. STOP is detected by a rule, never by the AI.\nconst who = $('Who replied').item.json;\nconst patient = $('Find patient').item.json;\nlet ai = {};\ntry { ai = JSON.parse(String($json.text || '').replace(/```json|```/g, '').trim()); } catch (e) { ai = {}; }\nconst TYPES = ['Wants to book', 'Question', 'Not interested', 'Other'];\nconst type = who.unsubscribe ? 'STOP' : (TYPES.includes(ai.type) ? ai.type : 'Other');\nconst status = type === 'STOP' ? 'Unsubscribed' : type === 'Not interested' ? 'Not interested' : 'Replied';\nreturn {\n  json: {\n    row_number: patient.row_number,\n    name: patient.name,\n    last_service: patient.last_service,\n    status,\n    reply_type: type,\n    reply_summary: String(ai.summary || who.snippet).slice(0, 200),\n    alert: type === 'Wants to book' || type === 'Question',\n  },\n};"
+      },
+      "name": "Decide status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        0
+      ],
+      "id": "47b8f7ff-d062-462b-8c07-62bcceebc67f"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "PASTE_YOUR_SHEET_URL",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Old Patients",
+          "cachedResultUrl": "PASTE_YOUR_SHEET_URL"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "row_number": "={{ $json.row_number }}",
+            "status": "={{ $json.status }}",
+            "replied_at": "={{ $now.toISO() }}",
+            "reply_type": "={{ $json.reply_type }}",
+            "reply_summary": "={{ $json.reply_summary }}"
+          },
+          "matchingColumns": [
+            "row_number"
+          ],
+          "schema": [
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": false
+            },
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "first_name",
+              "displayName": "first_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "last_visit",
+              "displayName": "last_visit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "last_service",
+              "displayName": "last_service",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "sent_at",
+              "displayName": "sent_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "replied_at",
+              "displayName": "replied_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "reply_type",
+              "displayName": "reply_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "reply_summary",
+              "displayName": "reply_summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "Update patient",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        960,
+        0
+      ],
+      "id": "90175e40-c122-4145-8cde-773392d4a5e5"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b2c1d74c-6c3b-456a-81bc-13a20a5e0947",
+              "leftValue": "={{ $('Decide status').item.json.alert }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "name": "Needs the team?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1180,
+        0
+      ],
+      "id": "afd50539-d70b-401c-8411-85188b9505d6"
+    },
+    {
+      "parameters": {
+        "sendTo": "YOUR_GMAIL_ADDRESS",
+        "subject": "=Old patient replied: {{ $('Decide status').item.json.name }} ({{ $('Decide status').item.json.reply_type }})",
+        "emailType": "text",
+        "message": "={{ $('Decide status').item.json.name }} (last visit: {{ $('Decide status').item.json.last_service }}) replied to the win-back email.\nType: {{ $('Decide status').item.json.reply_type }}\nWhat they said: {{ $('Decide status').item.json.reply_summary }}\nCall or email them today.",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Alert team",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1400,
+        -100
+      ],
+      "id": "b4a482a7-64ca-4f0b-8eb3-c4aa7e5aa427"
+    }
+  ],
+  "connections": {
+    "New email": {
+      "main": [
+        [
+          {
+            "node": "Who replied",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Who replied": {
+      "main": [
+        [
+          {
+            "node": "Find patient",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find patient": {
+      "main": [
+        [
+          {
+            "node": "Read reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read reply": {
+      "main": [
+        [
+          {
+            "node": "Decide status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide status": {
+      "main": [
+        [
+          {
+            "node": "Update patient",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update patient": {
+      "main": [
+        [
+          {
+            "node": "Needs the team?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs the team?": {
+      "main": [
+        [
+          {
+            "node": "Alert team",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Read reply",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Lagos"
+  },
+  "tags": []
+}
