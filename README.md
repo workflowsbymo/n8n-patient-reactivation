@@ -29,7 +29,7 @@ Most clinics have hundreds of past patients who never came back, and nobody has 
    - have a `last_visit` date at least 6 months ago (6 x 30 days)
    It stops at 20 patients per run (`BATCH_SIZE`) to protect the sender's reputation.
 4. **Write win-back email** (Basic LLM Chain with an OpenAI Chat Model, `gpt-4o-mini`, temperature 0.5, JSON output). Writes a subject and a body under 70 words. The prompt forbids health or home-care advice, prices, discounts, offers, durations and promises.
-5. **Build email** (Code). Reads the AI's JSON. If it can't be read, it uses a safe fallback text.
+5. **Build email** (Code). Reads the AI's JSON and removes any greeting the AI wrote. If it can't be read, it uses a safe fallback text.
 6. **Send win-back email** (Gmail). Wraps the AI text in a fixed template: greeting, the one offer line, booking link, sign-off and the STOP line.
 7. **Mark sent** (Google Sheets). Sets `status` to `Sent` and writes `sent_at`.
 
@@ -49,6 +49,8 @@ Most clinics have hundreds of past patients who never came back, and nobody has 
 Who gets emailed, how many per run, and STOP are rules. They have to work the same way every time and be easy to check, so they live in code: the `Pick patients` constants and the STOP check in `Who replied`.
 
 The only offer in the email ("We have appointment slots open this month for returning patients.") is fixed in the template, so the AI can't invent discounts or promises.
+
+The template adds the greeting, so code removes any greeting the AI writes.
 
 The AI does the two things code can't do well: write a short email that sounds human, and read a free-text reply. It writes and reads, but it never decides who gets emailed or who is unsubscribed.
 
@@ -94,7 +96,7 @@ The test sheet had 8 past patients, built so that only 3 should be emailed.
 - Nobody else got an email: Kunle (recent visit), Yemi (`Unsubscribed`), Sade (already `Sent`), Musa (no email) and Ifeoma (no visit date).
 - A second run sent 0 emails.
 - Each email had the offer line exactly once, and no prices or health advice.
-- Found during testing: the AI started every body with "Hi <name>," even though the prompt says no greeting, so each email showed the greeting twice. See Known limits.
+- Found during testing: the AI started every body with "Hi <name>," even though the prompt says no greeting, so the first emails showed the greeting twice. `Build email` now removes any greeting the AI writes. A re-test sent one email with exactly one "Hi <name>," and the offer line once.
 
 **Test 2, a reply that wants to book: passed.**
 
@@ -106,7 +108,6 @@ Tests for "not interested" and STOP replies were not run in this round.
 
 ## Known limits
 
-- The AI sometimes adds its own greeting despite the prompt, which doubles the "Hi <name>," line. Removing the greeting from the template, or stripping a leading "Hi <name>," in `Build email`, would fix it.
 - A month is counted as 30 days.
 - STOP is detected in the first 300 characters of a reply.
 - Each reply raises its own alert, so a patient who replies twice triggers two alerts.

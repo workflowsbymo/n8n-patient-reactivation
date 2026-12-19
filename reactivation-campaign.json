@@ -103,7 +103,7 @@
     {
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "// Read the AI's email; fall back to a safe default if it can't be read.\nconst p = $('Pick patients').item.json;\nlet ai = {};\ntry { ai = JSON.parse(String($json.text || '').replace(/```json|```/g, '').trim()); } catch (e) { ai = {}; }\nconst service = String(p.last_service || 'last visit').toLowerCase();\nreturn {\n  json: {\n    ...p,\n    subject: ai.subject || `We'd love to see you again, ${p.first_name}`,\n    body: ai.body || `It's been a while since your ${service} with us, and we'd love to see you again. Book a visit below, or just reply to this email.`,\n  },\n};"
+        "jsCode": "// Read the AI's email; fall back to a safe default if it can't be read.\n// The template adds \"Hi <name>,\" so any greeting the AI writes is removed here, by rule.\nconst p = $('Pick patients').item.json;\nlet ai = {};\ntry { ai = JSON.parse(String($json.text || '').replace(/```json|```/g, '').trim()); } catch (e) { ai = {}; }\nconst service = String(p.last_service || 'last visit').toLowerCase();\nconst stripGreeting = (b) => String(b).replace(/^\\s*(hi|hello|hey|dear)\\b[^,\\n]*,\\s*/i, '').replace(/^./, (c) => c.toUpperCase());\nconst body = ai.body ? stripGreeting(ai.body) : '';\nreturn {\n  json: {\n    ...p,\n    subject: ai.subject || `We'd love to see you again, ${p.first_name}`,\n    body: body || `It's been a while since your ${service} with us, and we'd love to see you again. Book a visit below, or just reply to this email.`,\n  },\n};"
       },
       "name": "Build email",
       "type": "n8n-nodes-base.code",
